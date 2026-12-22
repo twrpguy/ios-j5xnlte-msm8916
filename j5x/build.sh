@@ -4,7 +4,7 @@ set -euo pipefail
 K=$(realpath "$1"); MODE=$2; mkdir -p "$3"; O=$(realpath "$3"); H=$(cd "$(dirname "$0")" && pwd); T=$O/tools
 rm -rf "$T"; cp -r $H/../tools "$T"
 sed -i 's/^FB_BASE = 0x83000000/FB_BASE = 0x83200000/' "$T/mkadt.py"; grep -q 'FB_BASE = 0x83200000' "$T/mkadt.py"
-C="debug=0x14e serial=3 disable_kprintf_output=0 sweetfb_native=1 sweetfb_hz=30 sweetfb_stayon=1 sweethidtest=0 sweetcpufreq=0 sweetbattery=0 unentitled_ios_sim_launch=1 launchd_unsecure_cache=1 wdt=-1 wdt_test=no_user_checkin ignition_level=1 -v keepsyms=1 wt86047 j5x=1"
+C="debug=0x14e serial=3 disable_kprintf_output=0 sweetfb_native=1 sweetfb_hz=30 sweetfb_stayon=1 sweethidtest=60 sweetcpufreq=0 sweetbattery=0 unentitled_ios_sim_launch=1 launchd_unsecure_cache=1 wdt=-1 wdt_test=no_user_checkin ignition_level=1 -v keepsyms=1 wt86047 j5x=1"
 export SWEET_FB_PANEL=720x1280@0
 if [ $MODE = test ]; then export SWEET_CPUS=4; C="$C cpus=4 wtsec=1 rd=md0"
 else export SWEET_CPUS=4; C="$C sweetfb_noconsole=1 cpus=4 wtsec=1 sweetlog=1 rd=emmcroot0 emmcrw=1 rootrw=1 sweetemu=3 sweetsync=300 sweetsync_every=60"; fi

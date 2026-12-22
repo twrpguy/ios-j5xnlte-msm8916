@@ -1,0 +1,32 @@
+Subject: j5x: press Home periodically until the user touches the phone
+
+diff --git a/iokit/Kernel/arm/hid/SweetHID.cpp b/iokit/Kernel/arm/hid/SweetHID.cpp
+index cef4d5c..31cb4ea 100644
+--- a/iokit/Kernel/arm/hid/SweetHID.cpp
++++ b/iokit/Kernel/arm/hid/SweetHID.cpp
+@@ -427,6 +427,25 @@ SweetHIDButtons::testFired(OSObject *owner, IOTimerEventSource *sender)
+ 		IOLog("SWEET HID: test stopped after physical input\n");
+ 		return;
+ 	}
++	/*
++	 * j5x: on hardware a finished first boot sat behind the boot logo until a
++	 * button was pressed. Press Home once per period until the user touches
++	 * the phone or an hour has passed; on the lock and home screens an extra
++	 * Home press does nothing.
++	 */
++	int j5x = 0;
++	if (PE_parse_boot_argn("j5x", &j5x, sizeof(j5x)) && j5x) {
++		if (self->hasClients()) {
++			self->key(kHIDUsage_Csmr_Menu, true);
++			delay_for_interval(80, NSEC_PER_MSEC);
++			self->key(kHIDUsage_Csmr_Menu, false);
++			self->fTestCount++;
++		}
++		if (self->fTestCount * self->fTestSecs < 3600) {
++			sender->setTimeoutMS(self->fTestSecs * 1000);
++		}
++		return;
++	}
+ 	if (self->fTestCount >= 4) return;
+ 	if (!touch || !touch->hasClients()) {
+ 		sender->setTimeoutMS(self->fTestSecs * 1000);
