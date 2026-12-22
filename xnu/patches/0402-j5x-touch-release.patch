@@ -1,0 +1,163 @@
+Subject: j5x: read touch while a finger is down, INT only pulses
+
+diff --git a/bsd/dev/wt86047_sdhci.c b/bsd/dev/wt86047_sdhci.c
+index c8728b2..e59b34f 100644
+--- a/bsd/dev/wt86047_sdhci.c
++++ b/bsd/dev/wt86047_sdhci.c
+@@ -5153,11 +5153,13 @@ done:
+  * without fingers, -1 on an I2C error and -2 for an impossible count.
+  */
+ static int
+-j5x_ist_read_points(vm_offset_t tlmm, struct wt86047_touch_point *pts)
++j5x_ist_read_points(vm_offset_t tlmm, struct wt86047_touch_point *pts, uint32_t *raw)
+ {
+ 	uint32_t msg = 0;
+ 
++	*raw = 0;
+ 	if (!j5x_ist_read(tlmm, J5X_IST_REG_INTR, &msg)) return -1;
++	*raw = msg;
+ 	uint32_t count = (msg >> 12) & 0xfu;
+ 	uint32_t pressed = msg & 0x3ffu;
+ 	if (count > J5X_IST_MAX_FINGERS) return -2;
+@@ -5172,6 +5174,89 @@ j5x_ist_read_points(vm_offset_t tlmm, struct wt86047_touch_point *pts)
+ 	return (int)count;
+ }
+ 
++/*
++ * INT only pulses: on hardware a finger-up was missed when the driver sampled
++ * the line alone. So while a finger is down the message is read every tick.
++ * An all-zero message means "nothing new", not "no fingers"; if nothing new
++ * arrives for J5X_TOUCH_SILENT_TICKS the lift was lost and the finger is
++ * released.
++ */
++#define J5X_TOUCH_TICK_MS       8
++#define J5X_TOUCH_SILENT_TICKS  40
++
++struct j5x_touch_state {
++	bool active[J5X_IST_MAX_FINGERS];
++	int x[J5X_IST_MAX_FINGERS], y[J5X_IST_MAX_FINGERS];
++	uint32_t last_raw;
++	unsigned silent, longest, errors, logged;
++};
++
++static void
++j5x_touch_report(struct j5x_touch_state *st, int id, bool down, const char *why)
++{
++	if (down || st->active[id]) {
++		sweet_hid_touch(id, down ? 1 : 0, st->x[id], st->y[id]);
++	}
++	if (down != st->active[id] && st->logged < 60) {
++		st->logged++;
++		printf("J5X TOUCH: id=%d %s x=%d y=%d %s\n", id, down ? "down" : "up",
++		    st->x[id], st->y[id], why);
++	}
++	st->active[id] = down;
++}
++
++static void
++j5x_touch_step(vm_offset_t tlmm, struct j5x_touch_state *st)
++{
++	struct wt86047_touch_point pts[J5X_IST_MAX_FINGERS];
++	uint32_t raw = 0;
++	bool touching = false;
++
++	for (unsigned i = 0; i < J5X_IST_MAX_FINGERS; i++) {
++		touching |= st->active[i];
++	}
++	/* Idle panel: no I2C traffic until INT is seen low. */
++	if (!touching && tlmm_gpio_get(tlmm, PIN_TOUCH_INT) != 0) {
++		return;
++	}
++
++	int n = j5x_ist_read_points(tlmm, pts, &raw);
++	if (n < 0 && st->errors++ < 10) {
++		printf("J5X TOUCH: %s at %s (rc %d raw %#x)\n",
++		    wt86047_i2c_diag.error, wt86047_i2c_diag.stage, n, raw);
++	}
++	if (n < 0 || raw == 0) {
++		if (touching && ++st->silent >= J5X_TOUCH_SILENT_TICKS) {
++			for (int id = 0; id < (int)J5X_IST_MAX_FINGERS; id++) {
++				if (st->active[id]) j5x_touch_report(st, id, false, "silent");
++			}
++			st->silent = 0;
++		}
++		return;
++	}
++	if (touching && st->silent > st->longest) {
++		st->longest = st->silent;
++		printf("J5X TOUCH: longest gap %u ticks\n", st->longest);
++	}
++	st->silent = 0;
++	if (raw != st->last_raw && st->logged < 60) {
++		printf("J5X TOUCH: raw %#x\n", raw);
++	}
++	st->last_raw = raw;
++
++	for (int i = 0; i < n; i++) {
++		if (pts[i].down && pts[i].x < 720 && pts[i].y < 1280) {
++			st->x[i] = pts[i].x;
++			st->y[i] = pts[i].y;
++		}
++		j5x_touch_report(st, i, pts[i].down, "");
++	}
++	/* A slot missing from a real message has been lifted. */
++	for (int id = n; id < (int)J5X_IST_MAX_FINGERS; id++) {
++		if (st->active[id]) j5x_touch_report(st, id, false, "gone");
++	}
++}
++
+ static void
+ j5x_touch_thread(__unused void *param, __unused wait_result_t wr)
+ {
+@@ -5213,48 +5298,10 @@ j5x_touch_thread(__unused void *param, __unused wait_result_t wr)
+ 		delay_for_interval(5, NSEC_PER_SEC);
+ 	}
+ 
+-	bool active[J5X_IST_MAX_FINGERS] = {false};
+-	int last_x[J5X_IST_MAX_FINGERS] = {0}, last_y[J5X_IST_MAX_FINGERS] = {0};
+-	unsigned errors = 0, logged = 0;
+-
++	struct j5x_touch_state state = {0};
+ 	for (;;) {
+-		/* INT stays low until the message is read, so nothing is lost by
+-		 * sampling it, and an idle panel costs no I2C traffic. */
+-		if (tlmm_gpio_get(tlmm, PIN_TOUCH_INT) == 0) {
+-			struct wt86047_touch_point pts[J5X_IST_MAX_FINGERS];
+-			int n = j5x_ist_read_points(tlmm, pts);
+-			if (n < 0 && errors++ < 10) {
+-				printf("J5X TOUCH: %s at %s (rc %d)\n",
+-				    wt86047_i2c_diag.error, wt86047_i2c_diag.stage, n);
+-			}
+-			for (int i = 0; i < n; i++) {
+-				int id = pts[i].id;
+-				if (pts[i].down && pts[i].x < 720 && pts[i].y < 1280) {
+-					last_x[id] = pts[i].x;
+-					last_y[id] = pts[i].y;
+-				}
+-				if (pts[i].down || active[id]) {
+-					sweet_hid_touch(id, pts[i].down ? 1 : 0,
+-					    last_x[id], last_y[id]);
+-				}
+-				if (pts[i].down != active[id] && logged < 30) {
+-					logged++;
+-					printf("J5X TOUCH: id=%d %s x=%d y=%d\n", id,
+-					    pts[i].down ? "down" : "up",
+-					    last_x[id], last_y[id]);
+-				}
+-				active[id] = pts[i].down;
+-			}
+-			/* A slot missing from the message has been lifted. */
+-			for (int id = n < 0 ? (int)J5X_IST_MAX_FINGERS : n;
+-			    id < (int)J5X_IST_MAX_FINGERS; id++) {
+-				if (active[id]) {
+-					active[id] = false;
+-					sweet_hid_touch(id, 0, last_x[id], last_y[id]);
+-				}
+-			}
+-		}
+-		delay_for_interval(8, NSEC_PER_MSEC);
++		j5x_touch_step(tlmm, &state);
++		delay_for_interval(J5X_TOUCH_TICK_MS, NSEC_PER_MSEC);
+ 	}
+ }
+ 
