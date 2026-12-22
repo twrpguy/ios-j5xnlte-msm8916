@@ -158,12 +158,12 @@ static uintptr_t adt_walk_fix_cpus(uintptr_t base, uintptr_t off, uintptr_t tota
 
 /*
  * The bootloader may have put the payload where the scanout buffer goes. Move
- * it above the kernel's RAM (0x98000000-0xC0000000; this phone has 2 GiB)
+ * it above the kernel's RAM (0x98000000-0xE8000000; this phone has 2 GiB)
  * before anything is drawn. Returns 1 if it was moved.
  */
 #define FB_LO		KERNEL_FB_BASE
 #define FB_HI		(FB_BASE + (uint64_t)FB_STRIDE * FB_H)
-#define PAYLOAD_SAFE	0xC8000000UL
+#define PAYLOAD_SAFE	0xE9000000UL
 static uint64_t moved_start, moved_end;
 
 int loader_clear_framebuffer(uintptr_t dtb)

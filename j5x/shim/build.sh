@@ -18,17 +18,17 @@ CFLAGS="-target aarch64-linux-gnu -O2 -ffreestanding -nostdlib -fno-pic -fno-jum
 
 mkdir -p out
 
-for f in start.S shim.c console.c mmu.c fdt.c loader.c gic.c timer.c wdt.c; do
+for f in start.S shim.c console.c mmu.c fdt.c loader.c gic.c timer.c wdt.c cpuclk.c display.c; do
 	$CC $CFLAGS -c $f -o out/${f%.*}.o
 done
 
 # The image runs wherever ABL puts it with no relocation pass: only the
 # header's image_size (start.o, linked at 0) may be an absolute address.
-abs=$($READELF -r out/shim.o out/console.o out/mmu.o out/fdt.o out/loader.o out/gic.o out/timer.o out/wdt.o | grep -c ABS64 || true)
+abs=$($READELF -r out/shim.o out/console.o out/mmu.o out/fdt.o out/loader.o out/gic.o out/timer.o out/wdt.o out/cpuclk.o out/display.o | grep -c ABS64 || true)
 [ "$abs" = 0 ] || { echo "error: $abs absolute relocations in C objects" >&2; exit 1; }
 
 $LD -T shim.ld --build-id=none -N \
-	out/start.o out/shim.o out/console.o out/mmu.o out/fdt.o out/loader.o out/gic.o out/timer.o out/wdt.o -o out/shim.elf
+	out/start.o out/shim.o out/console.o out/mmu.o out/fdt.o out/loader.o out/gic.o out/timer.o out/wdt.o out/cpuclk.o out/display.o -o out/shim.elf
 
 $OBJCOPY -O binary out/shim.elf out/Image
 
@@ -38,8 +38,8 @@ truncate -s "$size" out/Image
 
 # Build static Mach-O PID 1 init test program
 echo "Building static Mach-O PID 1 init (santoni-init.S)..."
-$CC -target arm64-apple-ios16.0 -c ../tools/santoni-init.S -o out/santoni-init.o
-python3 ../tools/mkinit.py out/santoni-init.o out/init.macho
+$CC -target arm64-apple-ios16.0 -c ../../tools/santoni-init.S -o out/santoni-init.o
+python3 ../../tools/mkinit.py out/santoni-init.o out/init.macho
 
 # Ramdisk: an xnu payload (tools/mkpayload.py) if given as $1, else an empty
 # newc cpio -> diagnostics.
@@ -51,8 +51,8 @@ if [ -n "$PAYLOAD" ]; then
 	magic=$(python3 -c "import sys; f=open(sys.argv[1],'rb'); b=f.read(4); print(b.hex())" "$PAYLOAD" 2>/dev/null || true)
 	if [ "$magic" = "cffaedfe" ] || [ "$magic" = "feedfacf" ]; then
 		echo "Detected raw Mach-O kernel ($PAYLOAD). Generating ADT and packing with mkpayload.py..."
-		python3 ../tools/mkadt.py out/santoni.adt --native
-		python3 ../tools/mkpayload.py "$PAYLOAD" out/santoni.adt out/payload.bin --cmdline "$CMDLINE" --ramdisk out/init.macho
+		python3 ../../tools/mkadt.py out/santoni.adt --native
+		python3 ../../tools/mkpayload.py "$PAYLOAD" out/santoni.adt out/payload.bin --cmdline "$CMDLINE" --ramdisk out/init.macho
 		RAMDISK="out/payload.bin"
 	else
 		RAMDISK="$PAYLOAD"
@@ -72,7 +72,7 @@ if [ -f ../resources/santoni_appended_dtbs.bin ]; then
 fi
 
 # Packaging: wrap in boot.img v0 using tools/mkbootimg.py
-python3 ../tools/mkbootimg.py \
+python3 ../../tools/mkbootimg.py \
 	--kernel out/Image \
 	--ramdisk "$RAMDISK" \
 	--output out/shim-boot.img \
@@ -89,6 +89,7 @@ $HOST_CC -O2 -Wall -I. -o out/gic_test gic_test.c && ./out/gic_test
 
 # Host unit test for Mach-O segment unroller and boot_args
 $HOST_CC -O2 -Wall -I. -o out/loader_test loader_test.c loader.c && ./out/loader_test
+$HOST_CC -O2 -Wall -I. -o out/cpuclk_test cpuclk_test.c && ./out/cpuclk_test
 
 # Phase 4 storage: SDHCI register mock, hardened GPT (CRC32 + SYSTEM log
 # fence) and console log ring, plus unified-diff structure of xnu/patches.

@@ -13,6 +13,7 @@
 #include "gic.h"
 #include "timer.h"
 #include "wdt.h"
+#include "cpuclk.h"
 #include "display.h"
 
 static volatile uint32_t irq_count;
@@ -308,8 +309,12 @@ void shim_main(uint64_t dtb)
 	con_hex2("WDT", "en=", w0.en, "sts=", w0.sts);
 	con_hex2("WDT time", "bark=", w0.bark, "bite=", w0.bite);
 	con_hex2("WDT after", "en=", w1.en, "was=", wdt_was);
+	stage = "cpuclk";
+	cpuclk_max();
+	delay_ms(4000);			/* long enough to photograph */
 	con_skip();
 
+	stage = "loader";
 	const char *why = loader_boot(dtb);
 	con_str("LOADER", why);
 	con_skip();
