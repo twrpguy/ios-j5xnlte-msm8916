@@ -43,7 +43,7 @@ else
 fi
 for d in $R/sdcard1 $R/external_sd; do
   [ -d "$d" ] || continue
-  L=""; for i in 1 2 3 4 5 6 7 8; do grep -qx "part$i" "$d/hackios-parts.txt" 2>/dev/null || L="$L $i"; done
+  L=""; for i in 1 2 3 4 5 6 7 8 9 10 11; do grep -qx "part$i" "$d/hackios-parts.txt" 2>/dev/null || L="$L $i"; done
   [ -n "$L" ] && ui "WARNING: iOS parts not flashed yet:$L"
   break
 done

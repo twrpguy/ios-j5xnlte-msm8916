@@ -19,11 +19,17 @@ while b<tot:
 assert runs[0][0]==0 and runs[-1][1]==tot, (runs[0],runs[-1],tot)
 runs[0][0]=1                    # block 0 (volume header) goes last, so a half-done install never mounts
 total=sum(e-s for s,e in runs); print('runs',len(runs),'MiB',total>>8)
-per=(total+N-1)//N; parts=[[] for _ in range(N)]; i=0; room=per
+# cut where the estimated compressed size is even (MiB per 1075 MiB, from the 8-part run)
+dens=[373,345,300,516,584,484,541,432]; seg=1075*256; T_=sum(dens); cuts=[]; acc=0.0; blk=0
+for q in range(0,total,256):
+    acc+=dens[min(q//seg,7)]/1075
+    if len(cuts)<N-1 and acc>=T_*(len(cuts)+1)/N: cuts.append(q+256)
+cuts.append(total)
+parts=[[] for _ in range(N)]; i=0; room=cuts[0]
 for s,e in runs:
     while s<e:
         k=min(room,e-s); parts[i].append((s,s+k)); s+=k; room-=k
-        if room==0 and i<N-1: i+=1; room=per
+        if room==0 and i<N-1: i+=1; room=cuts[i]-cuts[i-1]
 parts[-1].append((0,1))
 pow_=0x100000001b3; 
 import ctypes

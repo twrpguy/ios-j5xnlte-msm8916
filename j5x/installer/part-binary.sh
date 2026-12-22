@@ -8,7 +8,7 @@ part() {
     for n in $1 $2; do [ -e "$d/$n" ] && { readlink -f "$d/$n"; return 0; }; done
   done; return 1; }
 size() { blockdev --getsize64 "$1" 2>/dev/null || { b=$(basename "$1"); echo $(( $(cat /sys/class/block/$b/size) * 512 )); }; }
-ui "HackiOS for Galaxy J5 2016 - part $PART of 8"
+ui "HackiOS for Galaxy J5 2016 - part $PART of 11"
 BL=$(getprop ro.bootloader); DEV=$(getprop ro.product.device)
 case "$BL $DEV" in *J510*|*j5x*) ;; *) die "not a J5 2016 (bootloader '$BL', device '$DEV')";; esac
 case "$ZIP" in /data/*|/sdcard/*|/emulated/*|/storage/emulated/*) die "this zip is in internal storage, which iOS replaces. Put it on the SD card.";; esac
@@ -22,8 +22,8 @@ unzip -p "$ZIP" part.zst | "$T" "$D" "$OUTFD" || die "part $PART was not install
 for d in $R/sdcard1 $R/external_sd; do
   [ -d "$d" ] && [ -w "$d" ] || continue
   F="$d/hackios-parts.txt"; touch "$F"; grep -qx "part$PART" "$F" || echo "part$PART" >> "$F"
-  L=""; for i in 1 2 3 4 5 6 7 8; do grep -qx "part$i" "$F" || L="$L $i"; done
-  [ -n "$L" ] && ui "Still to flash:$L" || ui "All 8 parts are installed. Now flash the boot zip."
+  L=""; for i in 1 2 3 4 5 6 7 8 9 10 11; do grep -qx "part$i" "$F" || L="$L $i"; done
+  [ -n "$L" ] && ui "Still to flash:$L" || ui "All 11 parts are installed. Now flash the boot zip."
   break
 done
 exit 0
