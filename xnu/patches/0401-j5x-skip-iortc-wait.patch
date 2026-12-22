@@ -1,0 +1,16 @@
+Subject: j5x: do not wait 30 s for an IORTC resource nobody publishes
+
+diff --git a/iokit/Kernel/IOStartIOKit.cpp b/iokit/Kernel/IOStartIOKit.cpp
+index 0f71f63..53c7009 100644
+--- a/iokit/Kernel/IOStartIOKit.cpp
++++ b/iokit/Kernel/IOStartIOKit.cpp
+@@ -78,7 +78,8 @@ IOKitInitializeTime( void )
+ 	t.tv_nsec = 0;
+ 
+ // RTC is not present on this target
+-#ifndef BCM2837
++// (nor published by any driver on wt86047/j5x: the wait always ran its full 30 s)
++#if !defined(BCM2837) && !defined(ARM64_BOARD_CONFIG_WT86047)
+ 	IOService::waitForService(
+ 		IOService::resourceMatching("IORTC"), &t );
+ #endif
