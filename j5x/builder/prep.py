@@ -1,11 +1,11 @@
-import os,plistlib,subprocess,sys
-sys.path.insert(0,'/home/claude/src/hackios/tools')
-R='root'; V=R+'/private/var'; B='20H392'
+import os,plistlib,sys
+# prep.py ROOT BOOTHASH: files this port needs in the iOS root.
+R=sys.argv[1]; V=R+'/private/var'; B='20H392'
 def d(p,u,g,m):
     os.makedirs(p,exist_ok=True); os.chown(p,u,g); os.chmod(p,m)
 def w(p,o,u=501,g=501,m=0o600):
     plistlib.dump(o,open(p,'wb'),fmt=plistlib.FMT_BINARY); os.chown(p,u,g); os.chmod(p,m)
-h=subprocess.check_output(['python3','/home/claude/src/hackios/tools/mkadt.py','--print-hash'],text=True).split()[-1]; assert len(h)==96
+h=sys.argv[2]; assert len(h)==96
 q=R+'/private/preboot/'+h
 for s in ('','/usr','/usr/standalone','/usr/standalone/firmware'): d(q+s,0,0,0o755)
 # shared cache for dyld at ignition level 1, and cryptex files dyld will not search for
@@ -33,7 +33,8 @@ for x in ('diagnostics','uuidtext','diagnostics/timesync'):
 d(V+'/keybags',0,0,0o700); p=V+'/keybags/systembag.kb'
 open(p,'w').write('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>KeyBagKeys</key><data>U1dFRVQ=</data></dict></plist>\n'); os.chown(p,0,0); os.chmod(p,0o600)
 # LaunchServices scaffolding (launchservices-block.md 14.1-14.7)
-d(V+'/containers/Bundle/Application',33,33,0o755); d(V+'/containers/Data',0,0,0o755); d(V+'/containers/Data/Application',501,501,0o755)
+for x,u in (('',0),('/Bundle',33),('/Shared',0),('/Shared/SystemGroup',0),('/Temp',0),('/Data',0),('/Data/System',0)): d(V+'/containers'+x,u,u,0o755)
+d(V+'/containers/Bundle/Application',33,33,0o755); d(V+'/containers/Data/Application',501,501,0o755)
 L=V+'/mobile/Library'
 for x in ('MobileInstallation','FrontBoard','Caches','Caches/com.apple.LaunchServices','Caches/com.apple.springboard','Preferences','Preferences/ByHost'): d(L+'/'+x,501,501,0o700 if 'LaunchServices' in x else 0o755)
 d(V+'/installd/Library',33,33,0o755); d(V+'/installd/Library/MobileInstallation',33,33,0o755)
@@ -42,8 +43,27 @@ U='2A9A3CB8-9A63-582D-B863-291B2BD1CC0F'; P=L+'/Preferences/'
 w(P+'com.apple.migration.plist',{'LastSystemVersion':B,'DMUserDataDisposition':{'SyntheticDidUpgrade':False,'buildVersion':B}})
 for u in (U,U.lower()): w(P+f'ByHost/com.apple.migration.{u}.plist',{'LastSystemVersion':B})
 w(P+'com.apple.DataMigration.plist',{'LastSystemVersion':B})
-p=P+'com.apple.springboard.plist'; s=plistlib.load(open(p,'rb')); s.update(SBAutoLockTime=-1,SBAutoDimTime=-1); w(p,s)
-p=P+'.GlobalPreferences.plist'; s=plistlib.load(open(p,'rb')) if os.path.exists(p) else {}; print('global',s)
+w(P+'com.apple.springboard.plist',{'BKNoWatchdogs':True,'FBLaunchWatchdogExceptions':{'com.apple.purplebuddy':100.0},'MCForceShowCloudConfigurationUI':False,'SBAutoDimTime':-1,'SBAutoLockTime':-1})
+# skip the setup assistant
+w(P+'com.apple.purplebuddy.plist',{'SetupDone':True,'SetupFinishedAllSteps':True,'SetupVersion':11,'daemonizeNeedsToRun':False})
+w(P+'com.apple.purplebuddy.notbackedup.plist',dict({f'ShouldRun{x}MiniBuddy':False for x in ('Diagnostics','HSA2','KeychainSync','Mesa','Payment','Standard')},SilentICDPUpgrade=False))
+w(P+'com.apple.managedconfiguration.notbackedup.plist',{'LockdownActivationIndicatesCloudConfigurationAvailable':False})
+p=P+'.GlobalPreferences.plist'; s=plistlib.load(open(p,'rb')) if os.path.exists(p) else {}
 s.update(AppleLanguages=['en-US'],AppleLocale='en_US'); w(p,s)
+def edit(p,f,fmt):
+    o=plistlib.load(open(p,'rb')); st=os.stat(p); f(o); plistlib.dump(o,open(p,'wb'),fmt=fmt); os.chown(p,st.st_uid,st.st_gid); os.chmod(p,st.st_mode&0o7777)
+# a crashing daemon must not panic the kernel; there is no modem for CommCenter
+def daemons(o):
+    D=o['LaunchDaemons']
+    for j in D.values():
+        if '_PanicOnCrash' in j: j['_PanicOnCrasX']=j.pop('_PanicOnCrash')
+    for x in ('CommCenter','CommCenter-noncellular'): del D[f'/System/Library/LaunchDaemons/com.apple.{x}.plist']
+edit(R+'/System/Library/xpc/launchd.plist',daemons,plistlib.FMT_BINARY)
+# no audio, camera or video hardware
+for x in ('D22','D221','Default'): edit(R+f'/System/Library/Frameworks/MediaToolbox.framework/{x}/SubServerConfiguration.plist',lambda o:o.update(StartRecorderServer=False),plistlib.FMT_XML)
+os.rename(R+'/Library/Audio/Plug-Ins/HAL',R+'/Library/Audio/Plug-Ins/HAL.disabled'); d(R+'/Library/Audio/Plug-Ins/HAL',0,0,0o755)
+# ExtensionKit refuses unsigned caches otherwise
+for x in ('','/Domain'): d(V+'/preferences/FeatureFlags'+x,0,0,0o755)
+p=V+'/preferences/FeatureFlags/Domain/ExtensionKit.plist'; plistlib.dump({'enforce_xpc_cache_code_signing':{'Enabled':False}},open(p,'wb')); os.chown(p,0,0); os.chmod(p,0o644)
 for x in ('sbin/launchd','System/Library/CoreServices/SystemVersion.plist','System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64','usr/lib/dyld','private/etc/passwd'): assert os.path.exists(R+'/'+x),x
 print(open(R+'/System/Library/CoreServices/SystemVersion.plist').read().count('20H392'),'ok')
