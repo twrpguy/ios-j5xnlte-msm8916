@@ -1,0 +1,129 @@
+Subject: j5x: status bar for the 360x640 pt screen; skip the crashing voice plug-ins
+
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index 8f01d39..b25abd8 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -2100,6 +2100,110 @@ struct execsw {
+ };
+ 
+ 
++/*
++ * j5x: two fixes for the iOS userland, both done when a program starts.
++ *
++ * 1. UIKit has no status bar for a 360x640 pt screen and draws a red
++ *    "rdar://45025538" bar. Its own preference names the class to use; pick the
++ *    one for iPhones with a Home button. The file has to be there before the
++ *    first cfprefsd reads it. Boot-arg j5xbar=0 takes the setting out again.
++ * 2. The three speech synthesizer plug-ins throw at every launch and are
++ *    retried dozens of times during boot. There is no sound, so they are
++ *    reported as missing. Boot-arg j5xtts=1 allows them.
++ */
++#define J5X_BAR_KEY     "UIStatusBarVisualProviderClassName"
++#define J5X_PLIST(body) "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>" body "</dict></plist>\n"
++#define J5X_PREF_MAX    (64 * 1024)
++
++static bool
++j5x_contains(const char *buf, size_t len, const char *key)
++{
++	size_t n = strlen(key);
++
++	for (size_t i = 0; i + n <= len; i++) {
++		if (memcmp(buf + i, key, n) == 0) {
++			return true;
++		}
++	}
++	return false;
++}
++
++static void
++j5x_bar_pref(const char *path, uid_t uid, mode_t mode, bool want)
++{
++	static const char on[] = J5X_PLIST("<key>" J5X_BAR_KEY "</key><string>_UIStatusBarVisualProvider_LegacyPhone</string>");
++	static const char off[] = J5X_PLIST("");
++	const char *text = want ? on : off;
++	int len = (int)strlen(text), resid = 0;
++	vfs_context_t ctx = vfs_context_kernel();
++	struct vnode_attr va;
++	vnode_t vp = NULLVP;
++	bool has = false;
++	errno_t error;
++
++	if (vnode_open(path, FREAD, 0, 0, &vp, ctx) == 0) {
++		char *buf = kalloc_data(J5X_PREF_MAX, Z_WAITOK | Z_ZERO);
++		if (buf != NULL) {
++			error = vn_rdwr(UIO_READ, vp, buf, J5X_PREF_MAX, 0, UIO_SYSSPACE, IO_NODELOCKED,
++			    vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
++			has = error == 0 && j5x_contains(buf, (size_t)(J5X_PREF_MAX - resid), J5X_BAR_KEY);
++			kfree_data(buf, J5X_PREF_MAX);
++		}
++		(void)vnode_close(vp, FREAD, ctx);
++	}
++	if (has == want) {
++		printf("J5X BAR: %s ok\n", path);
++		return;
++	}
++	error = vnode_open(path, O_CREAT | O_TRUNC | FWRITE, mode, 0, &vp, ctx);
++	if (error == 0) {
++		errno_t cerror;
++		error = vn_rdwr(UIO_WRITE, vp, (caddr_t)(uintptr_t)text, len, 0, UIO_SYSSPACE,
++		    IO_NODELOCKED | IO_UNIT, vfs_context_ucred(ctx), NULL, vfs_context_proc(ctx));
++		VATTR_INIT(&va);
++		VATTR_SET(&va, va_uid, uid);
++		VATTR_SET(&va, va_gid, (gid_t)uid);
++		VATTR_SET(&va, va_mode, mode);
++		(void)vnode_setattr(vp, &va, ctx);
++		cerror = vnode_close(vp, FWRITE, ctx);
++		error = error ? error : cerror;
++	}
++	printf("J5X BAR: %s written, error %d\n", path, error);
++}
++
++static int
++j5x_exec_hook(const char *path)
++{
++	static const char *const speech[] = {
++		"/KonaSynthesizer.appex/", "/MacinTalkAUSP.appex/", "/SiriTTSSynthesizerAU.appex/",
++	};
++	static int j5x = -1;
++	static uint32_t bar_done;
++	int value = 0;
++
++	if (j5x < 0) {
++		if (!PE_parse_boot_argn("j5x", &value, sizeof(value))) {
++			value = 0;
++		}
++		j5x = value;
++	}
++	if (j5x == 0) {
++		return 0;
++	}
++	if (strcmp(path, "/usr/sbin/cfprefsd") == 0 && os_atomic_xchg(&bar_done, 1, relaxed) == 0) {
++		bool want = !PE_parse_boot_argn("j5xbar", &value, sizeof(value)) || value != 0;
++		j5x_bar_pref("/private/var/mobile/Library/Preferences/com.apple.UIKit.plist", 501, 0600, want);
++		j5x_bar_pref("/private/var/preferences/com.apple.UIKit.plist", 0, 0644, want);
++	}
++	for (size_t i = 0; i < sizeof(speech) / sizeof(speech[0]); i++) {
++		if (j5x_contains(path, strlen(path), speech[i]) &&
++		    (!PE_parse_boot_argn("j5xtts", &value, sizeof(value)) || value == 0)) {
++			return ENOENT;
++		}
++	}
++	return 0;
++}
++
+ /*
+  * exec_activate_image
+  *
+@@ -2161,6 +2265,11 @@ exec_activate_image(struct image_params *imgp)
+ 	/* Use excpath, which contains the copyin-ed exec path */
+ 	DTRACE_PROC1(exec, uintptr_t, excpath);
+ 
++	error = j5x_exec_hook(excpath);
++	if (error) {
++		goto bad_notrans;
++	}
++
+ 	ndp = kalloc_type(struct nameidata, Z_WAITOK | Z_ZERO | Z_NOFAIL);
+ 
+ 	NDINIT(ndp, LOOKUP, OP_LOOKUP, FOLLOW | LOCKLEAF | AUDITVNPATH1,
