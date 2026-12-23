@@ -41,8 +41,8 @@ by spasmodiczz. The original README is in [docs/README-redmi2.md](docs/README-re
        iPhone10,3,iPhone10,6_16.7.16_20H392_Restore.ipsw out
    ```
 
-2. Copy the 11 zips and `hackios-j5x-v1.0.zip` to the SD card.
-3. Flash all 11 iOS zips in TWRP, in any order, then `hackios-j5x-v1.0.zip`.
+2. Copy the 11 zips and `hackios-j5x-v1.1.zip` to the SD card.
+3. Flash all 11 iOS zips in TWRP, in any order, then `hackios-j5x-v1.1.zip`.
 4. Reboot. The first boot took about 40 minutes, later ones about 10.
 
 The iOS zips contain Apple's software. Use them on your own phone and do not

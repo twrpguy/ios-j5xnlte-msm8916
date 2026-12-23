@@ -57,6 +57,8 @@ def daemons(o):
     D=o['LaunchDaemons']
     for j in D.values():
         if '_PanicOnCrash' in j: j['_PanicOnCrasX']=j.pop('_PanicOnCrash')
+    # no Bluetooth driver: bluetoothd exits and is restarted every 10 s forever
+    j=D['/System/Library/LaunchDaemons/com.apple.bluetoothd.plist']; del j['RunAtLoad']; j['Disabled']=True
     for x in ('CommCenter','CommCenter-noncellular'): del D[f'/System/Library/LaunchDaemons/com.apple.{x}.plist']
 edit(R+'/System/Library/xpc/launchd.plist',daemons,plistlib.FMT_BINARY)
 # no audio, camera or video hardware

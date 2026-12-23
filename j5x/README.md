@@ -35,3 +35,15 @@ WallpaperKit only loads wallpapers whose `logicalScreenClass` matches the screen
 or is `any`. The iPhone X IPSW has 375x812, 393x852 and 430x932 pt, and this
 screen is 360x640, so nothing matched. The builder marks the stock wallpaper
 `any` and replaces its HEIC layers with one 720x1280 PNG.
+
+## Status bar, Bluetooth and voices (v1.1)
+
+- UIKit has no status bar for a 360x640 pt screen and draws a red
+  `rdar://45025538` bar. It does read a class name from its own preference
+  `UIStatusBarVisualProviderClassName` (`com.apple.UIKit`). The kernel writes that
+  file before the first `cfprefsd` starts (`0405`), naming the design for iPhones
+  with a Home button. Boot-arg `j5xbar=0` removes it.
+- `bluetoothd` exits without its hardware and was restarted every 10 s. It is now
+  marked `Disabled` in `launchd.plist`.
+- Three speech synthesizer plug-ins threw at every launch, 36 times per boot. The
+  kernel reports them as missing (`0405`, boot-arg `j5xtts=1` allows them).
